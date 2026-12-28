@@ -1,0 +1,88 @@
+# Shared by api and worker. These always point at the compose-network hostnames
+# rather than a host DATABASE_URL, which would resolve to the container itself.
+x-app-environment: &app-environment
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-open_archivist}
+  SYNC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-open_archivist}
+  CELERY_BROKER_URL: redis://redis:6379/0
+  DATA_DIR: /app/data
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-open_archivist}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment: *app-environment
+    ports:
+      # Loopback only: other devices go through Caddy (TLS).
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - archivist-data:/app/data
+
+  worker:
+    build:
+      context: ./server
+      dockerfile: Dockerfile.worker
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment: *app-environment
+    volumes:
+      - archivist-data:/app/data
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # No sensible default for the tailnet hostname - required per-deployment.
+      # See docs/TAILSCALE.md for how to obtain the cert/key files these paths
+      # point at (tailscale cert) and for renewal notes.
+      TAILSCALE_HOSTNAME: ${TAILSCALE_HOSTNAME}
+      CADDY_TLS_CERT_PATH: ${CADDY_TLS_CERT_PATH:-/certs/tls.crt}
+      CADDY_TLS_KEY_PATH: ${CADDY_TLS_KEY_PATH:-/certs/tls.key}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - caddy-data:/data
+      - ./certs:/certs:ro
+
+volumes:
+  postgres-data:
+  archivist-data:
+  caddy-data:

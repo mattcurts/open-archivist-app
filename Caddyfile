@@ -1,0 +1,12 @@
+# TLS uses a Tailscale-issued certificate for TAILSCALE_HOSTNAME rather than
+# Caddy's automatic ACME flow, since this stack has no public DNS record for
+# Let's Encrypt to validate against - see docs/TAILSCALE.md for issuing and
+# renewing it.
+{$TAILSCALE_HOSTNAME} {
+    tls {$CADDY_TLS_CERT_PATH} {$CADDY_TLS_KEY_PATH}
+    # Slightly above the API's 25MB image limit, to allow for multipart framing.
+    request_body {
+        max_size 26MB
+    }
+    reverse_proxy api:8000
+}
